@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!--
+  清单身份：填写后，服务端靠它把这份清单的进度在各个版本间接续起来。
+  - checklist-id：稳定标识，一旦定下来就不要改。建议用「项目-模块」的短横线形式。
+    改版时（新增/删除/调整待办）必须沿用同一个 id，否则进度会被当成新清单。
+  - checklist-title：展示用标题，可以随内容调整。
+  - checklist-version：版本标记，便于人工核对，可自由修改。
+-->
+<meta name="checklist-id" content="PROJECT-CHECKLIST">
+<meta name="checklist-title" content="执行待办清单">
+<meta name="checklist-version" content="1">
+<!--
+  同步服务地址。留空 = 纯本机模式，勾选只存这台电脑。
+  填上 http://服务器:5080 后，双击打开本文件也能把勾选存到服务器。
+  首次打开时页面会提示用户填一次，之后记在浏览器里。
+  注意：file:// 页面的 Origin 是字符串 "null"，服务端必须放行跨域才能连通。
+-->
+<meta name="checklist-api" content="">
+<title>执行待办清单</title>
+<style>
+  :root {
+    --bg: #fbfbfa;
+    --ink: #141414;
+    --ink-2: #454545;
+    --ink-3: #757575;
+    --line: #e4e4e0;
+    --line-strong: #cfcfc9;
+    --blue: #1642c8;
+    --p0: #b42318;
+    --p1: #8f5a0a;
+    --p2: #64707f;
+    --ok: #1f7a4d;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 14px; line-height: 1.6; -webkit-font-smoothing: antialiased; overflow-x: hidden;
+  }
+  .mono { font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace; }
+  .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+
+  .side {
+    border-right: 1px solid var(--line-strong); background: #f6f6f3;
+    position: sticky; top: 0; height: 100vh; padding: 22px 0 16px;
+    display: flex; flex-direction: column;
+  }
+  .brand { padding: 0 20px 18px; border-bottom: 1px solid var(--line); }
+  .brand .kicker { font-size: 11.5px; letter-spacing: 0.06em; color: var(--ink-3); }
+  .brand h1 { margin: 4px 0 0; font-size: 19px; letter-spacing: -0.01em; }
+  .brand p { margin: 5px 0 0; font-size: 12px; color: var(--ink-3); }
+  .nav { padding: 14px 10px; overflow-y: auto; flex: 1; }
+  .nav-label { font-size: 11.5px; color: var(--ink-3); padding: 0 10px 6px; }
+  .nav a {
+    display: flex; align-items: baseline; gap: 8px;
+    padding: 9px 10px; color: var(--ink-2); text-decoration: none;
+    border-left: 2px solid transparent; font-size: 13.5px;
+  }
+  .nav a:hover { background: #ecece7; color: var(--ink); }
+  .nav a.active { border-left-color: var(--blue); background: #eceff9; color: var(--blue); font-weight: 600; }
+  .nav a .n { margin-left: auto; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .nav a.pending-link { color: var(--p1); }
+  .nav a.pending-link:hover { background: #faf2d8; color: var(--p1); }
+  .nav a.pending-link .id { color: var(--p1); }
+  .nav-divider { height: 1px; background: var(--line); margin: 8px 10px; }
+  .side-foot { padding: 12px 20px 0; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink-3); }
+  .side-foot strong { display: block; color: var(--ink-2); font-size: 12px; margin-bottom: 2px; }
+
+  .main { padding: 0 0 70px; min-width: 0; }
+  .top {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;
+    padding: 24px 38px 14px; border-bottom: 1px solid var(--line-strong); background: var(--bg);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .top .kicker { font-size: 11.5px; letter-spacing: 0.06em; color: var(--ink-3); }
+  .top h2 { margin: 3px 0 0; font-size: 26px; letter-spacing: -0.02em; line-height: 1.15; }
+  .top h2 span { color: var(--ink-3); font-weight: 400; font-size: 15px; letter-spacing: 0; margin-left: 10px; }
+  .kpis { display: flex; flex-wrap: wrap; gap: 24px; text-align: right; }
+  .kpi .v { font-size: 22px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .kpi .l { font-size: 11.5px; color: var(--ink-3); margin-top: 3px; }
+  .kpi.p0 .v { color: var(--p0); }
+  .kpi.pi .v { color: var(--p1); }
+
+  .brief {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline;
+    padding: 10px 38px; background: #f4f5f1; border-bottom: 1px solid var(--line);
+    font-size: 12.5px; color: var(--ink-2);
+  }
+  .brief span { min-width: 0; overflow-wrap: anywhere; }
+  .brief b { color: var(--ink); }
+  .brief .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; position: relative; top: -1px; }
+
+  .tools {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 12px 38px; border-bottom: 1px solid var(--line); background: var(--bg);
+  }
+  .search {
+    flex: 1 1 220px; max-width: 340px; padding: 8px 10px; font-size: 13.5px;
+    border: 1px solid var(--line-strong); background: #fff; color: var(--ink); outline: none;
+  }
+  .search:focus { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(22,66,200,0.12); }
+  .seg { display: flex; border: 1px solid var(--line-strong); background: #fff; }
+  .seg button { border: 0; background: transparent; padding: 8px 11px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.active { background: var(--ink); color: #fff; }
+  select {
+    padding: 8px 10px; border: 1px solid var(--line-strong); background: #fff;
+    font-size: 13px; color: var(--ink); outline: none;
+  }
+  .btn {
+    border: 1px solid var(--line-strong); background: #fff; padding: 8px 11px;
+    font-size: 13px; cursor: pointer; color: var(--ink-2);
+  }
+  .btn:hover { border-color: var(--ink-3); color: var(--ink); }
+  .btn.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .btn.primary:hover { background: #333; }
+  .progressline { height: 2px; background: #e6e6e1; margin: 0 38px; }
+  .progressline > div { height: 100%; background: var(--blue); width: 0; transition: width .25s ease; }
+
+  .app-block { padding: 26px 38px 0; scroll-margin-top: 130px; }
+  .app-title { display: flex; align-items: baseline; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--ink); }
+  .app-title h3 { margin: 0; font-size: 17px; letter-spacing: 0.01em; }
+  .app-title .meta { font-size: 12px; color: var(--ink-3); }
+
+  .pending-block { padding: 22px 38px 0; scroll-margin-top: 130px; }
+  .pending-title { display: flex; align-items: baseline; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--p1); }
+  .pending-title h3 { margin: 0; font-size: 17px; color: var(--p1); letter-spacing: 0.01em; }
+  .pending-title .meta { font-size: 12px; color: var(--ink-3); }
+  .pending-note { margin: 8px 0 0; font-size: 12.5px; color: var(--ink-3); }
+  .pending-card {
+    margin-top: 10px; padding: 12px 14px; background: #fdf9ec;
+    border: 1px solid #eadfbc; border-left: 3px solid #c99a1e;
+    scroll-margin-top: 140px;
+  }
+  .pending-card .row-head { gap: 8px; }
+  .pending-card .qid { color: var(--p1); }
+  .pending-card .row-title { font-size: 14px; }
+  .pending-card .app-form { margin-top: 3px; font-size: 12.5px; color: var(--ink-3); }
+  .pending-card .app-form b { color: var(--ink-2); font-weight: 500; }
+  .pending-card details .body { padding-left: 0; }
+  .pending-card .proposal { border-left: 2px solid var(--p1); padding-left: 10px; }
+  .pending-card .impact { color: var(--p0); }
+  .pending-card .impact::before { content: "不确认的影响："; color: var(--ink-3); }
+  .pending-card .question { font-weight: 600; color: var(--ink); }
+
+  .form-block { margin: 0; }
+  .form-head { display: flex; align-items: baseline; gap: 10px; padding: 14px 0 7px; border-bottom: 1px solid var(--line-strong); }
+  .form-head h4 { margin: 0; font-size: 14px; font-weight: 600; }
+  .form-head .count { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .form-head .bar { flex: 1; height: 1px; background: var(--line); }
+
+  .row { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 10px 0 11px; border-bottom: 1px solid var(--line); scroll-margin-top: 140px; }
+  .row:hover { background: #f7f7f3; }
+  .row input[type="checkbox"] { width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(--ok); cursor: pointer; }
+  .row-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  .id { font-size: 11.5px; color: var(--blue); font-weight: 600; min-width: 30px; }
+  .row-title { font-size: 14.5px; font-weight: 600; letter-spacing: -0.005em; }
+  .row.done .row-title { color: var(--ink-3); text-decoration: line-through; text-decoration-thickness: 1px; }
+  .tag { font-size: 12px; line-height: 1; padding: 3px 5px; border: 1px solid currentColor; }
+  .tag.p0 { color: var(--p0); }
+  .tag.p1 { color: var(--p1); }
+  .tag.p2 { color: var(--p2); }
+  .owner { font-size: 12px; color: var(--ink-3); }
+  .row-meta { margin-top: 3px; font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .row-meta b { color: var(--ink-3); font-weight: 500; }
+  .row-meta .sep { color: var(--line-strong); margin: 0 7px; }
+
+  details { margin-top: 3px; }
+  details summary {
+    font-size: 12.5px; color: var(--ink-3); cursor: pointer; list-style: none;
+    display: inline-flex; align-items: center; gap: 5px; min-height: 24px;
+  }
+  details summary::-webkit-details-marker { display: none; }
+  details summary::before { content: "+"; font-family: ui-monospace, monospace; }
+  details[open] summary::before { content: "−"; }
+  details .body { padding: 8px 0 2px 16px; font-size: 14px; color: var(--ink-2); }
+  details .block { margin-bottom: 9px; }
+  details .lbl { display: block; font-size: 11.5px; color: var(--ink-3); margin-bottom: 2px; }
+  details .bg { border-left: 2px solid var(--blue); padding-left: 10px; }
+  details .steps { white-space: pre-line; }
+  details .std { margin: 0; color: var(--ok); }
+  details .std::before { content: "完成标准："; color: var(--ink-3); }
+  details .src { margin-top: 4px; color: var(--ink-3); font-size: 12px; }
+
+  .empty { padding: 60px 0; color: var(--ink-3); text-align: center; }
+  .foot { padding: 30px 38px 0; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); margin: 40px 38px 0; }
+
+  /* 同步提示：本地模式说明、跨域连接失败提示 */
+  .sync-notice {
+    margin-top: 8px; padding: 9px 12px; background: #fdf9ec;
+    border: 1px solid #eadfbc; border-left: 3px solid #c99a1e;
+    font-size: 12.5px; color: #8f5a0a; line-height: 1.55;
+  }
+  .sync-notice b { color: #8f5a0a; }
+  @media (max-width: 900px) {
+    .sync-notice { margin-left: 18px !important; margin-right: 18px !important; }
+  }
+  @media print { .sync-notice { display: none !important; } }
+
+  @media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; }
+    .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line-strong); }
+    .nav { display: flex; gap: 4px; overflow-x: auto; padding: 8px 12px; }
+    .nav-label, .side-foot { display: none; }
+    .nav a { border-left: 0; border-bottom: 2px solid transparent; white-space: nowrap; }
+    .nav a.active { border-left: 0; border-bottom-color: var(--blue); }
+    .top { position: static; flex-wrap: wrap; padding: 18px 18px 12px; gap: 12px; }
+    .top h2 { font-size: 23px; }
+    .top > div:first-child { min-width: 0; }
+    .kpis { flex: 1 1 100%; width: 100%; gap: 12px; justify-content: space-between; text-align: left; }
+    .brief { padding: 10px 18px; }
+    .tools { padding: 10px 18px; }
+    .app-block { padding: 20px 18px 0; }
+    .pending-block { padding: 18px 18px 0; }
+    .progressline { margin: 0 18px; }
+    .foot { margin: 30px 18px 0; padding: 24px 0 0; }
+    .row-title { font-size: 15px; }
+    .row-meta { font-size: 14px; }
+    details .body { font-size: 15px; }
+  }
+  @media print {
+    body { background: #fff; font-size: 11px; }
+    .side, .tools, .brief, .progressline { display: none !important; }
+    .shell { grid-template-columns: 1fr; }
+    .top { position: static; padding: 0 0 8px; border-bottom: 1px solid #000; }
+    .top h2 { font-size: 20px; }
+    .kpis { gap: 14px; }
+    .app-block { padding: 16px 0 0; }
+    .pending-block { padding: 14px 0 0; }
+    .pending-card { break-inside: avoid; }
+    .row { break-inside: avoid; padding: 6px 0 7px; }
+    .row-title { font-size: 11.5px; }
+    .row-meta { font-size: 10.5px; }
+    .owner, .id { font-size: 9.5px; }
+    details > summary { display: none; }
+    details .body { display: block !important; font-size: 10.5px; padding-left: 0; }
+    details .bg { border-left-color: #999; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="brand">
+      <div class="kicker" id="mKicker">项目 · 模块</div>
+      <h1 id="mTitle">执行待办清单</h1>
+      <p id="mSubtitle">按应用与表单排列</p>
+    </div>
+    <nav class="nav" id="appNav"><div class="nav-label">分组</div></nav>
+    <div class="side-foot">
+      <strong>勾选自动保存在本机</strong>
+      执行前请对照原始文档
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <div>
+        <div class="kicker" id="topKicker">执行清单</div>
+        <h2><span id="topTitle" style="margin:0;color:var(--ink);font-size:inherit;font-weight:inherit">待办与配置</span> <span id="progressLabel">共 0 项</span></h2>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="v" id="kDone">0</div><div class="l">已完成</div></div>
+        <div class="kpi"><div class="v" id="kOpen">0</div><div class="l">未完成</div></div>
+        <div class="kpi p0"><div class="v" id="kP0">0</div><div class="l">P0 未完成</div></div>
+        <div class="kpi pi"><div class="v" id="kPending">0</div><div class="l">待明确</div></div>
+      </div>
+    </header>
+
+    <div class="brief" id="briefBox">
+      <span class="dot"></span>
+      <span id="mBrief"></span>
+    </div>
+
+    <div class="tools">
+      <input class="search" id="search" type="search" placeholder="搜索表单、来源、场景、问题、步骤">
+      <div class="seg" id="seg">
+        <button data-s="all" class="active">全部</button>
+        <button data-s="open">未完成</button>
+        <button data-s="p0">只看 P0</button>
+        <button data-s="done">已完成</button>
+      </div>
+      <select id="owner"><option value="">全部负责人</option></select>
+      <button class="btn primary" id="copy">复制未完成</button>
+      <button class="btn" id="export">导出 .md</button>
+      <button class="btn" id="print">打印</button>
+      <button class="btn" id="reset">重置</button>
+    </div>
+    <div class="progressline"><div id="bar"></div></div>
+
+    <div id="pendingList"></div>
+    <div id="list"></div>
+    <div class="foot" id="mFooter">勾选状态仅保存在本机浏览器。</div>
+  </main>
+</div>
+
+<script>/*__DATA__*/</script>
+<script>
+// 本机勾选缓存按清单身份分开存：同一台设备打开多份清单时不会互相覆盖。
+// 清单身份优先取 <meta name="checklist-id">，没有则退回文件名。
+var CHECKLIST_ID = (function () {
+  var m = document.querySelector('meta[name="checklist-id"]');
+  var v = m && m.getAttribute('content');
+  if (v && v.trim()) return v.trim();
+  var f = (location.pathname.split('/').pop() || 'checklist').replace(/\.html?$/i, '');
+  return f || 'checklist';
+})();
+var STORE = 'checklist_progress_v2:' + CHECKLIST_ID;
+var state = {};
+try { state = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e) { state = {}; }
+var filter = 'all', ownerFilter = '', q = '';
+if (typeof PENDING === 'undefined' || !Array.isArray(PENDING)) { var PENDING = []; }
+
+if (typeof META !== 'undefined') {
+  if (META.kicker) { document.getElementById('mKicker').textContent = META.kicker; }
+  if (META.title) { document.getElementById('mTitle').textContent = META.title; }
+  if (META.topTitle) { document.getElementById('topTitle').textContent = META.topTitle; }
+  if (META.subtitle) { document.getElementById('mSubtitle').textContent = META.subtitle; }
+  if (META.brief) { document.getElementById('mBrief').textContent = META.brief; }
+  else { document.getElementById('briefBox').style.display = 'none'; }
+  if (META.footer) { document.getElementById('mFooter').textContent = META.footer; }
+}
+
+APPS.forEach(function (app) {
+  app.forms.forEach(function (form) {
+    form.items.forEach(function (it) {
+      it.app = app.name; it.formName = form.name;
+      if (it.preset && !Object.prototype.hasOwnProperty.call(state, it.id)) { state[it.id] = true; }
+    });
+  });
+});
+save();
+
+function save() { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) {} }
+function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function rank(p) { return p === 'P0' ? 0 : p === 'P1' ? 1 : 2; }
+function sortItems(a) { return a.slice().sort(function (x, y) { var d = rank(x.priority) - rank(y.priority); return d || String(x.id).localeCompare(String(y.id), 'zh'); }); }
+
+function match(it) {
+  if (filter === 'open' && state[it.id]) return false;
+  if (filter === 'done' && !state[it.id]) return false;
+  if (filter === 'p0' && it.priority !== 'P0') return false;
+  if (ownerFilter && it.owner !== ownerFilter) return false;
+  if (q) {
+    var text = [it.id, it.title, it.formName, it.trigger, it.origin, it.background, it.plan, it.steps, it.standard, it.source].join(' ').toLowerCase();
+    if (text.indexOf(q) < 0) return false;
+  }
+  return true;
+}
+
+function matchPending(p) {
+  if (filter === 'done') return false;
+  if (q) {
+    var text = [p.id, p.title, p.app, p.form, p.origin, p.background, p.question, p.proposal, p.impact].join(' ').toLowerCase();
+    if (text.indexOf(q) < 0) return false;
+  }
+  return true;
+}
+
+function renderPending() {
+  if (!PENDING.length) { return { html: '', nav: '' }; }
+  var shown = PENDING.filter(matchPending);
+  var nav = '<div class="nav-label">待明确事项</div>';
+  PENDING.forEach(function (p) {
+    nav += '<a href="#pending-' + esc(p.id) + '" class="pending-link"><span class="id mono">' + esc(p.id) + '</span><span>' + esc(p.title) + '</span></a>';
+  });
+  var cards = '';
+  shown.forEach(function (p) {
+    cards += '<div class="pending-card" id="pending-' + esc(p.id) + '">' +
+      '<div class="row-head"><span class="id mono qid">' + esc(p.id) + '</span><span class="row-title">' + esc(p.title) + '</span><span class="tag p1">待确认</span></div>' +
+      '<div class="app-form"><b>应用</b> ' + esc(p.app) + '<span class="sep">|</span><b>表单</b> ' + esc(p.form) + '</div>' +
+      '<details><summary>查看来源、场景与建议方案</summary><div class="body">' +
+        '<div class="block"><span class="lbl">需求来源</span>' + esc(p.origin) + '</div>' +
+        '<div class="block bg"><span class="lbl">业务场景</span>' + esc(p.background) + '</div>' +
+        '<div class="block"><span class="lbl">待明确问题</span><span class="question">' + esc(p.question) + '</span></div>' +
+        '<div class="block proposal"><span class="lbl">建议方案</span>' + esc(p.proposal) + '</div>' +
+        '<div class="block impact">' + esc(p.impact) + '</div>' +
+      '</div></details>' +
+    '</div>';
+  });
+  var html = '<section class="pending-block" id="pending">' +
+    '<div class="pending-title"><h3>待明确事项</h3><span class="meta">共 ' + PENDING.length + ' 项，需客户决策</span></div>' +
+    '<p class="pending-note">这些事项尚未拍板，暂不写进执行步骤。请对照同目录的《待明确事项决策表.xlsx》逐条确认。</p>' +
+    (cards || '<div class="empty">没有符合筛选条件的待明确事项。</div>') +
+  '</section>';
+  return { html: html, nav: nav };
+}
+
+function render() {
+  var html = '';
+  var pend = renderPending();
+  var navHtml = pend.nav ? pend.nav + '<div class="nav-divider"></div><div class="nav-label">按应用分组</div>' : '<div class="nav-label">分组</div>';
+  APPS.forEach(function (app, ai) {
+    var total = 0, done = 0;
+    app.forms.forEach(function (f) { f.items.forEach(function (it) { total++; if (state[it.id]) done++; }); });
+    navHtml += '<a href="#app-' + ai + '" data-app="' + ai + '"><span>' + esc(app.name) + '</span><span class="n">' + done + '/' + total + '</span></a>';
+
+    var formsHtml = '';
+    app.forms.forEach(function (form) {
+      var items = sortItems(form.items.filter(match));
+      if (!items.length) return;
+      var fdone = form.items.filter(function (it) { return state[it.id]; }).length;
+      formsHtml += '<section class="form-block"><div class="form-head"><h4>表单：' + esc(form.name) + '</h4><span class="count">' + fdone + ' / ' + form.items.length + '</span><span class="bar"></span></div>';
+      items.forEach(function (it) {
+        var doneCls = state[it.id] ? ' done' : '';
+        var formText = it.form || form.name;
+        formsHtml += '<div class="row' + doneCls + '" id="item-' + esc(it.id) + '">' +
+          '<input type="checkbox" ' + (state[it.id] ? 'checked' : '') + ' onchange="toggle(\'' + esc(it.id) + '\',this.checked)" aria-label="完成 ' + esc(it.id) + '">' +
+          '<div><div class="row-head"><span class="id mono">' + esc(it.id) + '</span><span class="row-title">' + esc(it.title) + '</span>' +
+          '<span class="tag ' + String(it.priority).toLowerCase() + '">' + esc(it.priority) + '</span><span class="owner">' + esc(it.owner) + '</span></div>' +
+          '<div class="row-meta"><b>表单</b> ' + esc(formText) + '<span class="sep">|</span><b>触发</b> ' + esc(it.trigger) + '</div>' +
+          '<details><summary>需求来源、场景与操作步骤</summary><div class="body">' +
+            '<div class="block"><span class="lbl">需求来源</span>' + esc(it.origin || '来源待核实') + '</div>' +
+            '<div class="block bg"><span class="lbl">业务场景</span>' + esc(it.background) + '</div>' +
+            '<div class="block"><span class="lbl">调整方案</span>' + esc(it.plan || '——') + '</div>' +
+            '<div class="block"><span class="lbl">操作方式</span><span class="steps">' + esc(it.steps) + '</span></div>' +
+            '<div class="block std">' + esc(it.standard) + '</div>' +
+            '<div class="src">来源：' + esc(it.source || '原始材料') + '</div>' +
+          '</div></details>' +
+          '</div></div>';
+      });
+      formsHtml += '</section>';
+    });
+    if (formsHtml) {
+      html += '<section class="app-block" id="app-' + ai + '"><div class="app-title"><h3>' + esc(app.name) + '</h3><span class="meta">' + done + ' / ' + total + ' 完成</span></div>' + formsHtml + '</section>';
+    }
+  });
+
+  document.getElementById('pendingList').innerHTML = pend.html;
+  document.getElementById('list').innerHTML = html || '<div class="empty">没有符合筛选条件的待办。</div>';
+  document.getElementById('appNav').innerHTML = navHtml;
+
+  var totalAll = 0, doneAll = 0, p0Open = 0;
+  APPS.forEach(function (a) { a.forms.forEach(function (f) { f.items.forEach(function (it) {
+    totalAll++; if (state[it.id]) doneAll++; if (it.priority === 'P0' && !state[it.id]) p0Open++;
+  }); }); });
+  document.getElementById('kDone').textContent = doneAll;
+  document.getElementById('kOpen').textContent = totalAll - doneAll;
+  document.getElementById('kP0').textContent = p0Open;
+  document.getElementById('kPending').textContent = PENDING.length;
+  document.getElementById('progressLabel').textContent = '共 ' + totalAll + ' 项' + (PENDING.length ? ' · 待明确 ' + PENDING.length + ' 项' : '');
+  document.getElementById('bar').style.width = (totalAll ? Math.round(doneAll * 100 / totalAll) : 0) + '%';
+  bindNav();
+}
+
+function updateNav() {
+  var links = document.querySelectorAll('.nav a[data-app]');
+  var sections = document.querySelectorAll('.app-block');
+  var pending = document.getElementById('pending');
+  var y = window.scrollY + 170;
+  if (pending && pending.offsetTop <= y && y < pending.offsetTop + pending.offsetHeight) {
+    Array.prototype.forEach.call(links, function (a) { a.classList.remove('active'); });
+    return;
+  }
+  var current = null;
+  Array.prototype.forEach.call(sections, function (s) { if (s.offsetTop <= y) { current = s.id; } });
+  if (!current && sections.length) { current = sections[0].id; }
+  Array.prototype.forEach.call(links, function (a) { a.classList.toggle('active', a.getAttribute('href') === '#' + current); });
+}
+function bindNav() {
+  updateNav();
+  if (!window.__navBound) { window.addEventListener('scroll', updateNav, { passive: true }); window.__navBound = true; }
+}
+
+function toggle(id, checked) { state[id] = !!checked; save(); render(); }
+
+function openText() {
+  var lines = ['# ' + (typeof META !== 'undefined' && META.title ? META.title : '执行待办清单') + '（未完成）', ''];
+  APPS.forEach(function (app) {
+    var appHas = false;
+    app.forms.forEach(function (form) {
+      var group = sortItems(form.items.filter(function (it) { return !state[it.id] && match(it); }));
+      if (!group.length) return;
+      if (!appHas) { lines.push('## ' + app.name); appHas = true; }
+      lines.push('');
+      lines.push('### ' + form.name);
+      group.forEach(function (it) {
+        lines.push('- [ ] [' + it.id + '] ' + it.title + '（' + it.owner + '，' + it.priority + '）');
+        lines.push('  - 需求来源：' + (it.origin || '来源待核实'));
+        lines.push('  - 业务场景：' + it.background);
+        lines.push('  - 表单：' + (it.form || form.name));
+        lines.push('  - 触发：' + it.trigger);
+        lines.push('  - 调整方案：' + (it.plan || '——'));
+        lines.push('  - 操作方式：' + it.steps);
+        lines.push('  - 完成标准：' + it.standard);
+        if (it.source) { lines.push('  - 文档来源：' + it.source); }
+      });
+    });
+    if (appHas) { lines.push(''); }
+  });
+  var pending = PENDING.filter(matchPending);
+  if (pending.length) {
+    lines.push('## 待明确事项（需客户决策）');
+    lines.push('');
+    pending.forEach(function (p) {
+      lines.push('### [' + p.id + '] ' + p.title);
+      lines.push('- 应用：' + p.app);
+      lines.push('- 表单：' + p.form);
+      lines.push('- 需求来源：' + p.origin);
+      lines.push('- 业务场景：' + p.background);
+      lines.push('- 待明确问题：' + p.question);
+      lines.push('- 建议方案：' + p.proposal);
+      lines.push('- 不确认的影响：' + p.impact);
+      lines.push('');
+    });
+  }
+  return lines.join('\n');
+}
+
+function copyText() {
+  var text = openText();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function () { alert('已复制未完成清单'); }, function () { fallback(text); });
+  } else { fallback(text); }
+}
+function fallback(text) {
+  var ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.top = '-9999px';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); alert('已复制未完成清单'); } catch (e) { alert('复制失败，请手动选择'); }
+  document.body.removeChild(ta);
+}
+function exportText() {
+  var blob = new Blob([openText()], { type: 'text/markdown;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '执行待办清单.md';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+}
+
+var owners = [];
+APPS.forEach(function (a) { a.forms.forEach(function (f) { f.items.forEach(function (it) { if (owners.indexOf(it.owner) < 0) owners.push(it.owner); }); }); });
+owners.sort();
+owners.forEach(function (o) { var opt = document.createElement('option'); opt.value = o; opt.textContent = o; document.getElementById('owner').appendChild(opt); });
+
+document.getElementById('search').addEventListener('input', function (e) { q = e.target.value.trim().toLowerCase(); render(); });
+document.getElementById('owner').addEventListener('change', function (e) { ownerFilter = e.target.value; render(); });
+document.getElementById('seg').addEventListener('click', function (e) {
+  var b = e.target.closest('button[data-s]'); if (!b) return;
+  filter = b.getAttribute('data-s');
+  Array.prototype.forEach.call(document.querySelectorAll('#seg button'), function (x) { x.classList.toggle('active', x === b); });
+  render();
+});
+document.getElementById('copy').addEventListener('click', copyText);
+document.getElementById('export').addEventListener('click', exportText);
+document.getElementById('print').addEventListener('click', function () { window.print(); });
+document.getElementById('reset').addEventListener('click', function () {
+  if (!confirm('确定清空所有勾选记录？此操作不可撤销。')) return;
+  state = {}; save(); render();
+});
+
+render();
+</script>
+
+<!--
+  进度同步（可选）：勾选存到服务器、多设备共享时使用。
+  - 通过服务访问（/c/{slug}）：保持下面相对路径即可，服务会自动补全为完整地址。
+  - 双击本地打开：把 src 改成服务地址，如 http://192.168.1.10:5080/sync.js
+  - 不需要同步：整段删掉，勾选只存在本机浏览器，功能不受影响。
+-->
+<script src="/sync.js"></script>
+</body>
+</html>
