@@ -22,6 +22,7 @@
 ```
 SKILL.md                        技能说明：触发时机、开工前信息收集、六条底线、9 步工作流程
 README.md                       本文件
+AGENTS.md                       项目级指令：技能文件与客户信息隔离、提交前隐私检查清单
 assets/
   checklist.template.html       清单模板，只替换 /*__DATA__*/ 占位符
   example-data.js               可直接替换的示例数据（含待明确事项）
