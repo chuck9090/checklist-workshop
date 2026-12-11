@@ -1,0 +1,82 @@
+name: Package release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 本仓库使用 SHA-256 对象格式，actions/checkout 按 SHA 取 ref 会报
+      # "couldn't find remote ref"，因此改用 GitHub 源码归档下载。
+      - name: Download source archive
+        shell: bash
+        run: |
+          curl -fsSL "https://codeload.github.com/${GITHUB_REPOSITORY}/tar.gz/${GITHUB_REF_NAME}" -o source.tar.gz
+          mkdir -p source
+          tar -xzf source.tar.gz -C source --strip-components=1
+
+      - name: Validate package files
+        working-directory: source
+        shell: bash
+        run: |
+          test -f SKILL.md
+          test -f README.md
+          test -f assets/checklist.template.html
+          test -f assets/example-data.js
+          test -f references/writing-guide.md
+          test -f scripts/verify_checklist.py
+          test -f scripts/build_decisions_xlsx.py
+
+          # frontmatter 的 name 必须与技能目录名一致
+          skill_name="$(sed -n 's/^name:[[:space:]]*//p' SKILL.md | head -n1 | tr -d '\r')"
+          if [ "$skill_name" != "checklist-workshop" ]; then
+            echo "SKILL.md 的 name 必须为 checklist-workshop，实际为: ${skill_name}"
+            exit 1
+          fi
+
+          # SKILL.md 引用的 assets / references / scripts 文件必须全部存在
+          missing=0
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            if [ ! -f "$file" ]; then
+              echo "缺少文件: $file"
+              missing=1
+            fi
+          done < <(grep -oE '(references|assets|scripts)/[0-9A-Za-z._/-]+' SKILL.md | sort -u)
+          exit "$missing"
+
+      - name: Create ZIP package
+        id: package
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME}"
+          archive="checklist-workshop-${version}.zip"
+          # 先搭出同名技能目录，使 ZIP 顶层为 <skill-name>/SKILL.md，解压即符合 Agent Skills 规范
+          mkdir -p "source/checklist-workshop"
+          cp source/SKILL.md source/README.md "source/checklist-workshop/"
+          cp -r source/assets source/references source/scripts "source/checklist-workshop/"
+          (cd source && zip -9 -r "../${archive}" "checklist-workshop")
+          echo "archive=${archive}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub release and upload package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$ARCHIVE" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$ARCHIVE" \
+              --verify-tag \
+              --generate-notes \
+              --title "$GITHUB_REF_NAME"
+          fi

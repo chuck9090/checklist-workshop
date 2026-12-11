@@ -31,6 +31,8 @@ references/
 scripts/
   build_decisions_xlsx.py       由 PENDING JSON 生成决策 Excel
   verify_checklist.py           交付前必跑的自动复核脚本
+.github/
+  workflows/release.yml         推送 v* 标签后自动打包 ZIP 并创建 Release
 ```
 
 ## 快速开始
@@ -98,6 +100,29 @@ pip install openpyxl
 未明确事项字段：`id`、`app`、`form`、`title`、`origin`、`background`、`question`、`proposal`、`impact`。
 
 完整说明见 `SKILL.md`「数据字段说明」一节，写法要求见 `references/writing-guide.md`。
+
+## 发布与打包
+
+推送以 `v` 开头的 Tag 后，GitHub Actions（`.github/workflows/release.yml`）会自动：
+
+1. 下载该 Tag 的源码归档。仓库使用 SHA-256 对象格式，`actions/checkout` 按 SHA 取 ref 会报 `couldn't find remote ref`，所以改用 `codeload` 下载；
+2. 校验 `SKILL.md` 的 frontmatter `name` 为 `checklist-workshop`，并检查它引用的 `assets/`、`references/`、`scripts/` 文件全部存在；
+3. 打包 `checklist-workshop-<版本>.zip`，ZIP 顶层为同名技能目录，解压即符合 Agent Skills 规范；
+4. 创建 GitHub Release 并上传 ZIP，Release 已存在时覆盖上传。
+
+首次发布：
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+说明：
+
+- Tag 必须指向已推送到 `master` 的提交，workflow 才能取到完整源码；
+- `GITHUB_TOKEN` 由仓库自动提供，workflow 已声明 `permissions: contents: write`；
+- 仓库 Settings → Actions → General 的 Workflow permissions 需允许读写；
+- 本地产物 `checklist-workshop-*.zip` 已被 `.gitignore` 中的 `*.zip` 覆盖，不会被误提交。
 
 ## 版本管理约定
 
